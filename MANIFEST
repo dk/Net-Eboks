@@ -9,7 +9,6 @@ bin/eboks-dump
 bin/eboks-auth-mitid
 bin/eboks-install-win32
 t/01.t
-example/chrome.bat
 example/fetchmailrc
 example/procmailrc.forward.simple
 example/procmailrc.forward.srs

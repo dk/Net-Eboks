@@ -312,6 +312,34 @@ INIT
 		return handle_saml($resp);
 	},
 
+	'/mitid/initialize' => sub {
+		my $req = shift;
+		$req->uri("https://nemlog-in.mitid.dk/login/mitid/initialize");
+		$req->header( Referer => 'https://nemlog-in.mitid.dk/login/mitid/initialize');
+		$req->header( Host    => 'nemlog-in.mitid.dk');
+		$req->header( Origin  => 'https://nemlog-in.mitid.dk');
+		$req->header( 'Accept-Encoding' => 'identity');
+		$req->headers->remove_header('Cookie');
+		my $resp = $ua->request($req)->wait;
+		if ( ref $resp && $resp->is_success ) {
+			eval {
+				my $js = JSON::XS->new->allow_nonref;
+				my $outer = $js->decode($resp->content);
+				my $inner = ref($outer) ? $outer : decode_json($outer);
+				my $aux = decode_json(MIME::Base64::decode_base64($inner->{Aux}));
+				for my $k (qw(apiUrl logUrl)) {
+					$aux->{parameters}->{$k} =~ s[^https://([^/]+)/][http://localhost:$port/myproxy/$1/] if defined $aux->{parameters}->{$k};
+				}
+				$inner->{Aux} = MIME::Base64::encode_base64(encode_json($aux), '');
+				my $c = ref($outer) ? encode_json($inner) : $js->encode(encode_json($inner));
+				$resp->content($c);
+				$resp->header('Content-Length' => length $c);
+				1;
+			} or warn "aux rewrite failed: $@";
+		}
+		return $resp;
+	},
+
 	# case with sub-select (private and firma(s))
 	'/loginoption' => sub  {
 		my $req = shift;
@@ -351,6 +379,28 @@ $routes{'/'} = $win32_install ? $routes{'/win32_install'} : $routes{'/auth'};
 	my $req = shift;
 	if ( my $cb = $routes{$req->uri}) {
 		return $cb->($req);
+	} elsif ( "".$req->uri =~ m[^/myproxy/([^/]+)(/.*)$] ) {
+		my ($h, $p) = ($1, $2);
+		$req->uri("https://$h$p");
+		$req->header( Host    => $h);
+		$req->header( Origin  => 'https://nemlog-in.mitid.dk');
+		$req->header( Referer => 'https://nemlog-in.mitid.dk/');
+		$req->headers->remove_header('Cookie');
+		$req->header( 'Accept-Encoding' => 'identity');
+		return lambda {
+			context $ua->request($req);
+			tail {
+				my $resp = shift;
+				if ( ref $resp ) {
+					my $c = $resp->content;
+					if ( $c =~ s[https://([a-z0-9.-]*mitid\.dk)/][http://localhost:$port/myproxy/$1/]g ) {
+						$resp->content($c);
+						$resp->header('Content-Length' => length $c);
+					}
+				}
+				return $resp;
+			};
+		};
 	} else {
 		$req->uri("https://nemlog-in.mitid.dk" . $req->uri->path);
 		$req->header( Host    => 'nemlog-in.mitid.dk');

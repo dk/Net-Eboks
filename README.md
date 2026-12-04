@@ -101,28 +101,12 @@ the script will register the pseudo device Net-Eboks for future logins (you
 would see the device entry in Menu/Mobiladgang/Aktiverede enheder; you can also
 disable it from there).
 
-**Important**: The authentication step proxies some requests and that doesn't
-go well with the [CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/CORS)
-policy.  That's why if you try to start the authentication in a normal browser
-window, you will not be able to see the MitID login window, but get an error
-instead.
-
-To sidestep that, the authentication must be done with some browser security
-settings lowered. You may want to use a standalone instance of a browser so it
-doesn't mess with your main security settings.
-
-* Chrome on Windows: create a folder f.ex `C:\chrome.nosec` and run
-`"C:\Program Files\Google\Chrome\Application\chrome.exe" --disable-web-security --user-data-dir="C:\chrome.nosec"`
-(also see `examples/chrome.bat`)
-
-* Chrome on Linux: basically same, `mkdir /tmp/chrome` and `chrome --disable-web-security --user-data-dir=/tmp/chrome`
-
-* Firefox: apparently it cannot do this, but some extentions claim that they
-can (simple-modify-headers etc). I didn't succeed to setup a single one so if
-you know how to hack Firefox to add `Access-Control-Allow-Origin: *` to all
-responses, kindly ping me back.
-
-* Other browsers: I didn't care but again patches to this text are welcome.
+Any ordinary browser will do. The helper passes both the NemLog-in pages and
+the MitID API calls through `http://localhost:9999/`, so the MitID window loads
+without lowering the browser's security settings. Earlier versions needed a
+browser started with `--disable-web-security`; that is no longer necessary. If
+the MitID window does not appear, try again in a fresh private window and check
+that nothing else is using port 9999.
 
 **Security note**: *No data is stored on the computer in the process, the only record is stored
 on the eBoks server itself*.
