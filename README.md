@@ -189,3 +189,7 @@ folder. Get it by running `eboks-dump -l`.
 In both cases the password, authentication etc is the same as if you use only your private eBoks.
 
 Enjoy!
+
+Thanks
+------
+Barry Brown
