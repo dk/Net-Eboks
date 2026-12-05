@@ -108,12 +108,38 @@ browser started with `--disable-web-security`; that is no longer necessary. If
 the MitID window does not appear, try again in a fresh private window and check
 that nothing else is using port 9999.
 
-**Security note**: *No data is stored on the computer in the process, the only record is stored
-on the eBoks server itself*.
+**Security note**: *For e-Boks, no data is stored on the computer in the process; the only
+record is stored on the eBoks server itself*. For Digital Post (below), the
+login is stored in `~/.eboks/digitalpost.json`, readable only by you. Whoever
+has that file can read your Digital Post, so treat it like a password; delete
+it to revoke the access.
 
-The authentication step should be done only once per user, not per
+The e-Boks registration needs to be done only once per user, not per
 installation.  after the registration you can access eBoks from any server that
 has this module installed.
+
+Digital Post (post from public authorities)
+-------------------------------------------
+
+Letters from public authorities, such as your kommune or Skat, are not in the
+e-Boks mail API that this module uses. The e-Boks app and website fetch them
+separately from the state's Digital Post API (gateway.digitalpost.dk), as do
+mit.dk and borger.dk, so Net::Eboks never sees them.
+
+The MitID login above also yields a Digital Post login, which
+`eboks-auth-mitid` saves in `~/.eboks/digitalpost.json` (set
+`EBOKS_DIGITALPOST` to use another file). When that file exists, `eboks2pop`
+adds your Digital Post letters, and those of organisations you represent, to
+the mailbox it serves, with UIDLs starting with `dp-`. Use `--no-digitalpost`
+to leave them out, or `--digitalpost FILE` to point at another login file.
+
+The login renews itself each time it is used, without MitID. How long an
+unused login survives is not known, so poll at least daily. If it expires,
+`eboks2pop` logs it with `--debug` and keeps serving e-Boks mail; run
+`eboks-auth-mitid` again. Reading letters this way does not mark them as read.
+
+The Digital Post login belongs to the person who logged in with MitID, so on
+a machine serving several CPR numbers, use one login file per user.
 
 Operations
 ==========

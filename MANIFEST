@@ -4,6 +4,7 @@ LICENSE
 Changes
 Makefile.PL
 Eboks.pm
+Eboks/DigitalPost.pm
 bin/eboks2pop
 bin/eboks-dump
 bin/eboks-auth-mitid

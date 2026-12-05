@@ -20,6 +20,7 @@ use MIME::Base64 qw(encode_base64url);
 use Digest::SHA qw(sha256);
 use JSON::XS qw(decode_json encode_json);
 use Net::Eboks;
+use Net::Eboks::DigitalPost;
 
 
 $|++;
@@ -28,7 +29,37 @@ my $win32_install = (( $ARGV[0] // '' ) eq '--win32-install');
 my $port = 9999;
 my ($server, $error);
 my ($state, $code_challenge, $code_verifier, $nonce);
-my $ua = IO::Lambda::HTTP::UserAgent->new;
+my $ua = RetryUA->new(IO::Lambda::HTTP::UserAgent->new);
+
+# NemLog-in sometimes drops a TLS handshake ("SSL connect attempt failed"),
+# which used to break the MitID login half-way. Retry such requests a few times.
+package RetryUA {
+	our $AUTOLOAD;
+	sub new { bless { ua => $_[1] }, $_[0] }
+	sub request {
+		my ($self, $req, %opt) = @_;
+		my $ua = $self->{ua};
+		my $n = 0;
+		return IO::Lambda::lambda(sub {
+			IO::Lambda::context($ua->request($req->clone, %opt));
+			IO::Lambda::tail(sub {
+				my $r = shift;
+				if (!ref($r) && $n++ < 4 && ($r // '') =~ /SSL|connect|reset|refused|timeout|EOF/i) {
+					warn "retry $n for " . $req->uri->host . ": $r\n";
+					IO::Lambda::context($ua->request($req->clone, %opt));
+					return IO::Lambda::again();
+				}
+				return $r;
+			});
+		});
+	}
+	sub AUTOLOAD {
+		my $self = shift;
+		(my $m = $AUTOLOAD) =~ s/.*:://;
+		return if $m eq 'DESTROY';
+		return $self->{ua}->$m(@_);
+	}
+}
 my $e  = Net::Eboks->new;
 
 sub socket_check
@@ -114,6 +145,14 @@ sub handle_saml
 	return error("Got bad response from Digitalpost") unless $json && $json->{access_token};
 
 	my $bearer = $json->{access_token};
+
+	# Keep the Digital Post login: it gives access to letters from public
+	# authorities (kommune, Skat), which the e-Boks mail API does not show.
+	if ( $json->{refresh_token} ) {
+		my $dp = Net::Eboks::DigitalPost->new;
+		my ( $ok, $err ) = $dp->save_tokens($json);
+		print $ok ? "Digital Post login saved in $dp->{file}\n" : "Cannot save Digital Post login: $err\n";
+	}
 	$resp = $ua->request( HTTP::Request::Common::POST(
 		'https://digitalpostproxy.e-boks.dk/loginservice/v2/connect/usertoken',
 		'X-Operation-ID' => 'LoginService_UserToken',

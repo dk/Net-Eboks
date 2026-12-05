@@ -1,3 +1,7 @@
+unreleased
+	Read Digital Post (post from public authorities) with the login from eboks-auth-mitid
+	Retry dropped TLS handshakes during the MitID login
+
 0.11  - 21 May 2025
 	Updates from live setup
 
