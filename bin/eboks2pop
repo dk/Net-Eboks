@@ -7,12 +7,14 @@ use IO::Socket;
 use IO::Lambda qw(:all get_frame set_frame);
 use IO::Lambda::Socket qw(:all);
 use Net::Eboks;
+use Net::Eboks::DigitalPost;
 
 my %opt = (
 	port  => 110,
 	addr  => '0.0.0.0',
 	debug => 0,
 	help  => 0,
+	digitalpost => Net::Eboks::DigitalPost::default_file(),
 );
 
 my $version = 0.01;
@@ -26,6 +28,11 @@ $0
    --port      - listen on port, 110 by default
    --addr      - listen on address, 0.0.0.0 by default
    --debug     - debug on stderr
+   --digitalpost FILE - Digital Post login saved by eboks-auth-mitid,
+                 $opt{digitalpost} by default. Letters from public
+                 authorities (kommune, Skat) are added to the mailbox
+                 when it exists.
+   --no-digitalpost - leave Digital Post out
    --help 
 
 USAGE
@@ -36,6 +43,8 @@ GetOptions(\%opt,
 	"port|p=i",
 	"addr|a=s",
 	"debug",
+	"digitalpost=s",
+	"no-digitalpost" => sub { $opt{digitalpost} = '' },
 	"help|h",
 ) or usage;
 
@@ -192,10 +201,69 @@ sub want_list
 		context list_share( $session, shift @shares );
 	tail {
 		return 0 unless shift;
-		return $session->{list} = 1 unless @shares;
-		context list_share( $session, shift @shares );
-		again;
+		if ( @shares ) {
+			context list_share( $session, shift @shares );
+			return again;
+		}
+		context list_digitalpost( $session );
+	tail {
+		return 0 unless shift;
+		return $session->{list} = 1;
+	}}}};
+}
+
+sub list_digitalpost
+{
+	my $session = shift;
+	my $dp = $session->{dp} or return lambda { 1 };
+	return lambda {
+		context $dp->renew;
+	tail {
+		my ( $ok, $error ) = @_;
+		unless ( $ok ) {
+			# e-Boks mail is still served when Digital Post fails
+			debug("[$session->{hostname}] digital post: $error");
+			return 1;
+		}
+		context $dp->list_all_messages;
+	tail {
+		my ( $list, $error ) = @_;
+		unless ( $list ) {
+			debug("[$session->{hostname}] digital post: $error");
+			return 1;
+		}
+		for my $m ( @$list ) {
+			my $size = 0;
+			for my $doc ( @{ $m->{documents} // [] } ) {
+				$size += $_->{fileSize} // 0 for @{ $doc->{files} // [] };
+			}
+			push @{$session->{keys}}, { digitalpost => $m, id => "dp-$m->{id}", size => $size || 1 };
+			$session->{msgs}++;
+		}
+		return 1;
 	}}};
+}
+
+# Fetches one message, from e-Boks or Digital Post, as mail text
+sub fetch_mail
+{
+	my ( $session, $key ) = @_;
+	if ( my $m = $key->{digitalpost} ) {
+		return lambda {
+			context $session->{dp}->fetch_message_and_files($m);
+		tail {
+			my ( $letter, $error ) = @_;
+			return undef, $error unless $letter;
+			return $session->{dp}->assemble_mail(%$letter);
+		}};
+	}
+	return lambda {
+		context $session->{obj}->fetch_message_and_attachments($key);
+	tail {
+		my ( $msg, $error ) = @_;
+		return undef, $error unless $msg;
+		return $session->{obj}->assemble_mail(%$msg);
+	}};
 }
 
 sub pop3_capa
@@ -235,6 +303,8 @@ sub pop3_pass
 	$creds{share_id} = $session->{share} if defined $session->{share};
 	$session->{obj}  = Net::Eboks->new(%creds);
 	$session->{share} //= $session->{obj}->{share_id};
+	$session->{dp} = Net::Eboks::DigitalPost->new( file => $opt{digitalpost} )
+		if length $opt{digitalpost} && -f $opt{digitalpost};
 	return lambda {
 		debug("[$session->{hostname}] login");
 		context $session->{obj}->fetch_request($session->{obj}->login_nemid);
@@ -323,11 +393,10 @@ sub pop3_retr
 	tail {
 		return remotefail($session->{error}) unless shift;
 		return fail("bad argument") if $id > $session->{msgs};
-		context $session->{obj}->fetch_message_and_attachments( $session->{keys}->[$id - 1] );
+		context fetch_mail( $session, $session->{keys}->[$id - 1] );
 	tail {
-		my $msg = shift;
-		return remotefail(shift) unless $msg;
-		$msg = $session->{obj}->assemble_mail(%$msg);
+		my ( $msg, $error ) = @_;
+		return remotefail($error) unless defined $msg;
 		return multi('message follows', split("\n", $msg));
 	}}}
 }
@@ -342,11 +411,10 @@ sub pop3_top
 	tail {
 		return remotefail(shift) unless shift;
 		return fail("bad argument") if $id > $session->{msgs};
-		context $session->{obj}->fetch_message_and_attachments( $session->{keys}->[$id - 1] );
+		context fetch_mail( $session, $session->{keys}->[$id - 1] );
 	tail {
-		my $msg = shift;
-		return remotefail($session->{error}) unless $msg;
-		$msg = $session->{obj}->assemble_mail(%$msg);
+		my ( $msg, $error ) = @_;
+		return remotefail($error) unless defined $msg;
 		my @lines = split("\n", $msg);
 		splice(@lines, $lines);
 		return multi('top of message follows', @lines);

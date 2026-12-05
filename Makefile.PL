@@ -24,6 +24,7 @@ WriteMakefile(
 		'Digest::SHA'  => 0,
 		'IO::Socket::SSL' => 0,
 		'Crypt::OpenSSL::RSA' => 0,
+		'JSON::PP'     => 0,
 	},
 	MIN_PERL_VERSION  => 5.010,
 	META_MERGE     => {
