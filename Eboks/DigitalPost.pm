@@ -6,17 +6,16 @@ package Net::Eboks::DigitalPost;
 # separately from the state's Digital Post API (gateway.digitalpost.dk).
 #
 # The login is the Digital Post OAuth token that eboks-auth-mitid receives
-# during the MitID login and stores in ~/.eboks/digitalpost.json. Its refresh
-# token renews the 20-minute access token without MitID.
+# during the MitID login. It is stored per user (CPR number) in
+# ~/.eboks/digitalpost/<user>.json. Its refresh token renews the 20-minute
+# access token without MitID; eboks-renew-digitalpost keeps it alive from cron.
 
 use strict;
 use warnings;
 use Encode qw(encode);
-use DateTime;
 use HTTP::Request;
 use HTTP::Request::Common ();
 use JSON::PP ();
-use MIME::Entity;
 use File::Basename qw(dirname);
 use File::Path qw(make_path);
 use IO::Lambda qw(:all);
@@ -28,26 +27,66 @@ our $TOKEN    = 'https://digitalpost.dk/auth/oauth/token';
 our $CLIENT   = 'e-boks-mobile';
 our $PAGESIZE = 100;
 
-# the e-Boks app's public client id and secret, as in eboks-auth-mitid
+# the e-Boks app's public client id and secret
 sub client_auth { 'ZS1ib2tzLW1vYmls' . 'ZTp5MHZLUktvVnZx' . 'TyVOM0hCREswVDVi' . 'Ynpxb19lWnNJMA==' }
 
-sub default_file
+# The first token request, with the code that the MitID login returns.
+# Used by eboks-auth-mitid.
+sub authorization_code_request
+{
+	my ( $redirect_uri, $code, $code_verifier ) = @_;
+	return HTTP::Request::Common::POST(
+		"$TOKEN?".
+			'grant_type=authorization_code&'.
+			"redirect_uri=$redirect_uri&".
+			"client_id=$CLIENT&".
+			"code=$code&".
+			"code_verifier=$code_verifier",
+		Authorization => 'Basic ' . client_auth(),
+	);
+}
+
+sub refresh_request
+{
+	my $refresh_token = shift;
+	return HTTP::Request::Common::POST( $TOKEN, [
+			grant_type    => 'refresh_token',
+			refresh_token => $refresh_token,
+			client_id     => $CLIENT,
+		],
+		Authorization => 'Basic ' . client_auth(),
+	);
+}
+
+# The directory with the logins, one file per user
+sub default_home
 {
 	return $ENV{EBOKS_DIGITALPOST} if defined $ENV{EBOKS_DIGITALPOST};
-	return (($ENV{HOME} // $ENV{USERPROFILE} // '.') . '/.eboks/digitalpost.json');
+	return (($ENV{HOME} // $ENV{USERPROFILE} // '.') . '/.eboks/digitalpost');
+}
+
+# Users that have a login in the directory
+sub list_users
+{
+	my $home = shift // default_home();
+	return sort map { m[([^/\\]+)\.json$] ? $1 : () } glob("$home/*.json");
 }
 
 sub new
 {
 	my ( $class, %opts ) = @_;
-	return bless {
-		file   => default_file(),
+	my $self = bless {
+		home   => default_home(),
+		user   => 'default',
 		from   => $ENV{MAILFROM} // 'noreply@digitalpost.dk',
 		access => undef,
 		json   => JSON::PP->new->utf8->canonical,
 		ua     => IO::Lambda::HTTP::UserAgent->new,
 		%opts,
 	}, $class;
+	$self->{user} =~ s/[^\w\.\-]//g;
+	$self->{file} //= "$self->{home}/$self->{user}.json";
+	return $self;
 }
 
 sub has_login { -f $_[0]->{file} }
@@ -71,7 +110,7 @@ sub save_tokens
 	my $old = umask 077;
 	my $ok = open my $fh, '>', "$file.part";
 	if ($ok) {
-		print $fh $self->{json}->encode({ %$tokens, saved_at => time });
+		print $fh $self->{json}->encode({ saved_at => time, %$tokens });
 		$ok = close $fh;
 		chmod 0600, "$file.part";
 		$ok &&= rename "$file.part", $file;
@@ -94,33 +133,29 @@ sub fetch
 }
 
 # Renews the access token. Must be called (and waited for) before the other calls.
+# Returns 1, or undef, the error and whether the login has expired.
 sub renew
 {
 	my $self = shift;
 	my ( $tokens, $error ) = $self->load_tokens;
 	return lambda { undef, $error } unless $tokens;
 
-	my $req = HTTP::Request::Common::POST( $TOKEN, [
-			grant_type    => 'refresh_token',
-			refresh_token => $tokens->{refresh_token},
-			client_id     => $CLIENT,
-		],
-		Authorization => 'Basic ' . client_auth(),
-	);
+	my $req = refresh_request( $tokens->{refresh_token} );
 	return lambda {
 		context $self->{ua}->request($req);
 	tail {
 		my $resp = shift;
 		return undef, $resp unless ref $resp;
 		unless ( $resp->is_success ) {
-			return undef, "the Digital Post login has expired; run eboks-auth-mitid again"
+			return undef, "the Digital Post login has expired; run eboks-auth-mitid again", 1
 				if $resp->code =~ /^40[01]$/;
 			return undef, $resp->status_line;
 		}
 		my $new = eval { $self->{json}->decode( $resp->content ) };
 		return undef, "bad answer from Digital Post" unless $new && $new->{access_token};
 		$new->{refresh_token} //= $tokens->{refresh_token};   # it does not rotate
-		$self->save_tokens($new);
+		my ( $ok, $error ) = $self->save_tokens($new);
+		warn "$error\n" unless $ok;
 		$self->{access} = $new->{access_token};
 		return 1;
 	}};
@@ -262,48 +297,22 @@ sub assemble_mail
 	my $msg    = $opt{message};
 	my $sender = $msg->{sender}->{label} // 'unknown';
 
-	my $date;
-	if ( ( $msg->{receivedDateTime} // '' ) =~ /^(\d{4})-(\d{2})-(\d{2})T(\d\d):(\d\d):(\d\d)/ ) {
-		$date = DateTime->new( year => $1, month => $2, day => $3, hour => $4, minute => $5, second => $6 );
-	} else {
-		$date = DateTime->now;
-	}
-
 	my $text = "Digital Post from $sender";
 	$text .= "\nReply by: $msg->{replyByDateTime}" if $msg->{replyByDateTime};
 
-	my $mail = MIME::Entity->build(
-		From          => $opt{from} // ( Net::Eboks::safe_encode('MIME-Q', $sender) . " <$self->{from}>" ),
-		To            => $opt{to}   // ( ( $ENV{USER} // 'you' ) . '@localhost' ),
-		Subject       => Net::Eboks::safe_encode('MIME-Header', $msg->{label} // 'Digital Post'),
-		Data          => encode('utf-8', $text),
-		Date          => $date->strftime('%a, %d %b %Y %H:%M:%S %z'),
-		Charset       => 'utf-8',
-		Encoding      => 'quoted-printable',
-		'X-Net-Eboks' => "v/$Net::Eboks::VERSION",
-		'X-Net-Eboks-DigitalPost' => $msg->{id},
+	return Net::Eboks::build_mail(
+		from    => $opt{from} // ( Net::Eboks::safe_encode('MIME-Q', $sender) . " <$self->{from}>" ),
+		to      => $opt{to}   // ( ( $ENV{USER} // 'you' ) . '@localhost' ),
+		subject => Net::Eboks::safe_encode('MIME-Header', $msg->{label} // 'Digital Post'),
+		data    => encode('utf-8', $text),
+		date    => Net::Eboks::parse_date( $msg->{receivedDateTime} ),
+		headers => [ 'X-Net-Eboks-DigitalPost' => $msg->{id} ],
+		files   => [ map { [
+			$_->[0]->{encodingFormat} // 'application/octet-stream',
+			$self->filename( $_->[0] ),
+			$_->[1],
+		] } @{ $opt{files} // [] } ],
 	);
-
-	for ( @{ $opt{files} // [] } ) {
-		my ( $file, $body ) = @$_;
-		my $fn = $self->filename($file);
-		Encode::_utf8_off($body);
-		my $entity = $mail->attach(
-			Type     => $file->{encodingFormat} // 'application/octet-stream',
-			Encoding => 'base64',
-			Data     => $body,
-			Filename => $fn,
-		);
-		next unless $fn =~ m/[^\x00-\x80]/;
-		$fn = Encode::encode('MIME-B', $fn);
-		for ( 'Content-disposition', 'Content-type' ) {
-			my $v = $entity->head->get($_);
-			$v =~ s/name="(.*)"/name="$fn"/;
-			$entity->head->replace($_, $v);
-		}
-	}
-
-	return 'From noreply@localhost ' . $date->strftime('%a %b %d %H:%M:%S %Y') . "\n" . $mail->stringify;
 }
 
 1;
@@ -316,7 +325,7 @@ Net::Eboks::DigitalPost - read-only access to Digital Post from public authoriti
 
 =head1 SYNOPSIS
 
-	my $dp = Net::Eboks::DigitalPost->new;
+	my $dp = Net::Eboks::DigitalPost->new( user => $cpr );
 	my ($ok, $error) = $dp->renew->wait;
 	my ($list) = $dp->list_all_messages->wait;
 	my ($letter) = $dp->fetch_message_and_files($list->[0])->wait;
@@ -328,7 +337,9 @@ Letters from public authorities (kommune, Skat and so on) are not in the
 e-Boks mail API that Net::Eboks uses. The e-Boks app fetches them separately
 from the state's Digital Post API, so Net::Eboks cannot see them.
 This module reads them from the Digital Post API with the login that
-C<eboks-auth-mitid> stores in F<~/.eboks/digitalpost.json> (or
-C<$ENV{EBOKS_DIGITALPOST}>). Reading does not mark letters as read.
+C<eboks-auth-mitid> stores per user (CPR number) in
+F<~/.eboks/digitalpost/E<lt>userE<gt>.json> (or in the directory
+C<$ENV{EBOKS_DIGITALPOST}>). C<eboks-renew-digitalpost> keeps the logins
+alive. Reading does not mark letters as read.
 
 =cut

@@ -14,7 +14,7 @@ my %opt = (
 	addr  => '0.0.0.0',
 	debug => 0,
 	help  => 0,
-	digitalpost => Net::Eboks::DigitalPost::default_file(),
+	digitalpost => Net::Eboks::DigitalPost::default_home(),
 );
 
 my $version = 0.01;
@@ -28,10 +28,10 @@ $0
    --port      - listen on port, 110 by default
    --addr      - listen on address, 0.0.0.0 by default
    --debug     - debug on stderr
-   --digitalpost FILE - Digital Post login saved by eboks-auth-mitid,
-                 $opt{digitalpost} by default. Letters from public
-                 authorities (kommune, Skat) are added to the mailbox
-                 when it exists.
+   --digitalpost DIR - directory with the Digital Post logins saved by
+                 eboks-auth-mitid, $opt{digitalpost} by default.
+                 Letters from public authorities (kommune, Skat) are
+                 added to the mailbox of each user that has a login there.
    --no-digitalpost - leave Digital Post out
    --help 
 
@@ -303,8 +303,10 @@ sub pop3_pass
 	$creds{share_id} = $session->{share} if defined $session->{share};
 	$session->{obj}  = Net::Eboks->new(%creds);
 	$session->{share} //= $session->{obj}->{share_id};
-	$session->{dp} = Net::Eboks::DigitalPost->new( file => $opt{digitalpost} )
-		if length $opt{digitalpost} && -f $opt{digitalpost};
+	if ( length $opt{digitalpost} ) {
+		my $dp = Net::Eboks::DigitalPost->new( home => $opt{digitalpost}, user => $session->{user} );
+		$session->{dp} = $dp if $dp->has_login;
+	}
 	return lambda {
 		debug("[$session->{hostname}] login");
 		context $session->{obj}->fetch_request($session->{obj}->login_nemid);

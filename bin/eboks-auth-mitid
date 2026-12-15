@@ -29,37 +29,7 @@ my $win32_install = (( $ARGV[0] // '' ) eq '--win32-install');
 my $port = 9999;
 my ($server, $error);
 my ($state, $code_challenge, $code_verifier, $nonce);
-my $ua = RetryUA->new(IO::Lambda::HTTP::UserAgent->new);
-
-# NemLog-in sometimes drops a TLS handshake ("SSL connect attempt failed"),
-# which used to break the MitID login half-way. Retry such requests a few times.
-package RetryUA {
-	our $AUTOLOAD;
-	sub new { bless { ua => $_[1] }, $_[0] }
-	sub request {
-		my ($self, $req, %opt) = @_;
-		my $ua = $self->{ua};
-		my $n = 0;
-		return IO::Lambda::lambda(sub {
-			IO::Lambda::context($ua->request($req->clone, %opt));
-			IO::Lambda::tail(sub {
-				my $r = shift;
-				if (!ref($r) && $n++ < 4 && ($r // '') =~ /SSL|connect|reset|refused|timeout|EOF/i) {
-					warn "retry $n for " . $req->uri->host . ": $r\n";
-					IO::Lambda::context($ua->request($req->clone, %opt));
-					return IO::Lambda::again();
-				}
-				return $r;
-			});
-		});
-	}
-	sub AUTOLOAD {
-		my $self = shift;
-		(my $m = $AUTOLOAD) =~ s/.*:://;
-		return if $m eq 'DESTROY';
-		return $self->{ua}->$m(@_);
-	}
-}
+my $ua = IO::Lambda::HTTP::UserAgent->new;
 my $e  = Net::Eboks->new;
 
 sub socket_check
@@ -124,20 +94,7 @@ sub handle_saml
 		unless ($resp->header('Location') // '') =~ m[(eboksdk://ngdpoidc/callback)\?.*code=([^\&]+)];
 
 	my ( $uri, $code ) = ($1, $2);
-	my $git_guardian_is_too_smart =
-		'ZS1ib2tzLW1vYmls'.
-		'ZTp5MHZLUktvVnZx'.
-		'TyVOM0hCREswVDVi'.
-		'Ynpxb19lWnNJMA';
-	$resp = $ua->request( HTTP::Request::Common::POST(
-		'https://digitalpost.dk/auth/oauth/token?'.
-			'grant_type=authorization_code&'.
-			"redirect_uri=$uri&".
-			'client_id=e-boks-mobile&'.
-			"code=$code&".
-			"code_verifier=$code_verifier",
-		Authorization => "Basic $git_guardian_is_too_smart==",
-	))->wait;
+	$resp = $ua->request( Net::Eboks::DigitalPost::authorization_code_request( $uri, $code, $code_verifier ) )->wait;
 	return error("MitID ticket is received but cannot authorize to Eboks") unless
 		$resp->is_success && $resp->header('Content-Type') =~ m[application/json];
 	my $json;
@@ -145,14 +102,7 @@ sub handle_saml
 	return error("Got bad response from Digitalpost") unless $json && $json->{access_token};
 
 	my $bearer = $json->{access_token};
-
-	# Keep the Digital Post login: it gives access to letters from public
-	# authorities (kommune, Skat), which the e-Boks mail API does not show.
-	if ( $json->{refresh_token} ) {
-		my $dp = Net::Eboks::DigitalPost->new;
-		my ( $ok, $err ) = $dp->save_tokens($json);
-		print $ok ? "Digital Post login saved in $dp->{file}\n" : "Cannot save Digital Post login: $err\n";
-	}
+	my $digitalpost_login = $json;
 	$resp = $ua->request( HTTP::Request::Common::POST(
 		'https://digitalpostproxy.e-boks.dk/loginservice/v2/connect/usertoken',
 		'X-Operation-ID' => 'LoginService_UserToken',
@@ -207,6 +157,14 @@ sub handle_saml
 	eval { $json = decode_json( $resp->content ); };
 	return error("Bad user profile response") unless $json && ref($json);
 	$e->set(cpr => $json->{identity});
+
+	# Keep the Digital Post login: it gives access to letters from public
+	# authorities (kommune, Skat), which the e-Boks mail API does not show.
+	if ( $digitalpost_login->{refresh_token} ) {
+		my $dp = Net::Eboks::DigitalPost->new( user => $e->{cpr} );
+		my ( $ok, $err ) = $dp->save_tokens($digitalpost_login);
+		print $ok ? "Digital Post login saved in $dp->{file}\n" : "Cannot save Digital Post login: $err\n";
+	}
 
 	$json = encode_json({
 		id   => $e->{deviceid},
