@@ -252,13 +252,13 @@ sub list_all_messages
 	}}};
 }
 
-# Fetches a letter with all its files.
-# Returns { message => ..., files => [ [ file info, bytes ], ... ] }.
-sub fetch_message_and_files
+# Fetches a letter with all its files, like Net::Eboks::fetch_message_and_attachments.
+# Returns { message => ..., attachments => [ [ file info, bytes ], ... ] }.
+sub fetch_message_and_attachments
 {
 	my ( $self, $msg ) = @_;
 	my $mb = $msg->{mailboxId};
-	my ( $full, @todo, @files );
+	my ( $full, @todo, @attachments );
 	return lambda {
 		context $self->message( $mb, $msg->{id} );
 	tail {
@@ -267,14 +267,14 @@ sub fetch_message_and_files
 		for my $doc ( @{ $full->{documents} // [] } ) {
 			push @todo, [ $doc, $_ ] for @{ $doc->{files} // [] };
 		}
-		return { message => $full, files => \@files } unless @todo;
+		return { message => $full, attachments => \@attachments } unless @todo;
 		context $self->content( $mb, $full->{id}, $todo[0][0]{id}, $todo[0][1]{id} );
 	tail {
 		my ( $bytes, $error ) = @_;
 		return undef, $error unless defined $bytes;
 		my ( $doc, $file ) = @{ shift @todo };
-		push @files, [ { %$file, documentLabel => $doc->{label} }, $bytes ];
-		return { message => $full, files => \@files } unless @todo;
+		push @attachments, [ { %$file, documentLabel => $doc->{label} }, $bytes ];
+		return { message => $full, attachments => \@attachments } unless @todo;
 		context $self->content( $mb, $full->{id}, $todo[0][0]{id}, $todo[0][1]{id} );
 		again;
 	}}};
@@ -311,7 +311,7 @@ sub assemble_mail
 			$_->[0]->{encodingFormat} // 'application/octet-stream',
 			$self->filename( $_->[0] ),
 			$_->[1],
-		] } @{ $opt{files} // [] } ],
+		] } @{ $opt{attachments} // [] } ],
 	);
 }
 
@@ -328,7 +328,7 @@ Net::Eboks::DigitalPost - read-only access to Digital Post from public authoriti
 	my $dp = Net::Eboks::DigitalPost->new( user => $cpr );
 	my ($ok, $error) = $dp->renew->wait;
 	my ($list) = $dp->list_all_messages->wait;
-	my ($letter) = $dp->fetch_message_and_files($list->[0])->wait;
+	my ($letter) = $dp->fetch_message_and_attachments($list->[0])->wait;
 	print $dp->assemble_mail(%$letter);
 
 =head1 DESCRIPTION

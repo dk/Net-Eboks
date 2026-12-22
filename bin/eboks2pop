@@ -14,7 +14,7 @@ my %opt = (
 	addr  => '0.0.0.0',
 	debug => 0,
 	help  => 0,
-	digitalpost => Net::Eboks::DigitalPost::default_home(),
+	digitalpost => 'yes',
 );
 
 my $version = 0.01;
@@ -28,11 +28,11 @@ $0
    --port      - listen on port, 110 by default
    --addr      - listen on address, 0.0.0.0 by default
    --debug     - debug on stderr
-   --digitalpost DIR - directory with the Digital Post logins saved by
-                 eboks-auth-mitid, $opt{digitalpost} by default.
-                 Letters from public authorities (kommune, Skat) are
-                 added to the mailbox of each user that has a login there.
-   --no-digitalpost - leave Digital Post out
+   --digitalpost=yes|no - add letters from public authorities (kommune,
+                 Skat) to the mailbox of each user that has a Digital Post
+                 login saved by eboks-auth-mitid. $opt{digitalpost} by default.
+                 The logins are read from \$EBOKS_DIGITALPOST, or
+                 ~/.eboks/digitalpost if it is not set.
    --help 
 
 USAGE
@@ -44,11 +44,12 @@ GetOptions(\%opt,
 	"addr|a=s",
 	"debug",
 	"digitalpost=s",
-	"no-digitalpost" => sub { $opt{digitalpost} = '' },
 	"help|h",
 ) or usage;
 
 $opt{help} and usage();
+$opt{digitalpost} = lc $opt{digitalpost};
+usage() unless $opt{digitalpost} =~ /^(yes|no)$/;
 
 print "Listening on $opt{addr}:$opt{port}...\n";
 
@@ -250,7 +251,7 @@ sub fetch_mail
 	my ( $session, $key ) = @_;
 	if ( my $m = $key->{digitalpost} ) {
 		return lambda {
-			context $session->{dp}->fetch_message_and_files($m);
+			context $session->{dp}->fetch_message_and_attachments($m);
 		tail {
 			my ( $letter, $error ) = @_;
 			return undef, $error unless $letter;
@@ -303,8 +304,8 @@ sub pop3_pass
 	$creds{share_id} = $session->{share} if defined $session->{share};
 	$session->{obj}  = Net::Eboks->new(%creds);
 	$session->{share} //= $session->{obj}->{share_id};
-	if ( length $opt{digitalpost} ) {
-		my $dp = Net::Eboks::DigitalPost->new( home => $opt{digitalpost}, user => $session->{user} );
+	if ( $opt{digitalpost} eq 'yes' ) {
+		my $dp = Net::Eboks::DigitalPost->new( user => $session->{user} );
 		$session->{dp} = $dp if $dp->has_login;
 	}
 	return lambda {

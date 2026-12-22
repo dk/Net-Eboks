@@ -131,8 +131,9 @@ The MitID login above also yields a Digital Post login, which
 user that logs in. Set `EBOKS_DIGITALPOST` to use another directory. When a
 user logs in to `eboks2pop` and has a login file, `eboks2pop` adds the Digital
 Post letters of that user, and those of organisations the user represents, to
-the mailbox it serves, with UIDLs starting with `dp-`. Use `--no-digitalpost`
-to leave them out, or `--digitalpost DIR` to point at another directory. If
+the mailbox it serves, with UIDLs starting with `dp-`. Use `--digitalpost=no`
+to leave them out. `eboks-dump` adds the same letters to the mailbox file it
+writes, and takes the same option. If
 `eboks2pop` runs as another user, such as `nobody`, that user must be able to
 read and write the login files.
 
