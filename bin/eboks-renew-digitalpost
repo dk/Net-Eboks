@@ -1,0 +1,118 @@
+#!perl
+use strict;
+use warnings;
+use subs 'log';
+use Getopt::Long;
+use Net::Eboks::DigitalPost;
+
+# 17 * * * * eboks-renew-digitalpost
+
+my %opt = (
+	home    => Net::Eboks::DigitalPost::default_home(),
+	user    => undef,
+	help    => 0,
+	verbose => 0,
+	dry     => 0,
+	loop    => 0,
+);
+
+sub usage
+{
+	print <<USAGE;
+
+$0
+
+Renews the Digital Post logins saved by eboks-auth-mitid, so that they
+stay valid when no mail client polls eboks2pop. Run it from cron: it is
+silent on success, and prints an error and exits with 1 when a login
+cannot be renewed, so that cron mails you. The same error is reported once.
+
+   --home DIR      - directory with the logins ( $opt{home} )
+   --user|-u USER  - renew this user (CPR number) only, all users by default
+   --dry|-d        - do not renew, only list the logins
+   --verbose|-v    - verbose
+   --loop|-l MIN   - never exit, renew every MIN minutes
+   --help
+
+USAGE
+	exit 1;
+}
+
+GetOptions(\%opt,
+	"home=s",
+	"user|u=s",
+	"dry|d",
+	"verbose|v",
+	"loop|l=i",
+	"help|h",
+) or usage;
+
+$opt{help} and usage();
+
+sub log($) { print "$_[0]\n" if $opt{verbose} }
+
+sub remember
+{
+	my ( $dp, $tokens, $error ) = @_;
+	if ( defined $error ) {
+		$tokens->{renew_error} = $error;
+	} else {
+		delete $tokens->{renew_error};
+	}
+	my ( $ok, $err ) = $dp->save_tokens($tokens);
+	warn "$err\n" unless $ok;
+}
+
+sub renew
+{
+	my $user = shift;
+	my $dp   = Net::Eboks::DigitalPost->new( home => $opt{home}, user => $user );
+
+	my ( $tokens, $error ) = $dp->load_tokens;
+	die "error (user=$user): $error\n" unless $tokens;
+	log "$user: login last saved on " . localtime( $tokens->{saved_at} // 0 );
+
+	if ( $opt{dry} ) {
+		log "$user: not renewed as running read-only";
+		return;
+	}
+
+	( my $ok, $error, my $expired ) = $dp->renew->wait;
+	if ( $ok ) {
+		# a renewed login is saved without the remembered error
+		log "$user: renewed";
+		return;
+	}
+
+	$error //= 'unknown error';
+	unless ( $expired ) {
+		if ( $error =~ /^5\d\d / ) {
+			log "$user: skipping server error: $error";
+			return;
+		}
+	}
+	if ( ( $tokens->{renew_error} // '' ) eq $error ) {
+		log "$user: skipping repetitive error: $error";
+		return;
+	}
+	remember( $dp, $tokens, $error );
+	die "error (user=$user): $error\n";
+}
+
+AGAIN:
+my @users = defined $opt{user} ? $opt{user} : Net::Eboks::DigitalPost::list_users( $opt{home} );
+log "no Digital Post logins in $opt{home}" unless @users;
+
+my $exitcode = 0;
+for my $user ( @users ) {
+	eval { renew($user) };
+	next unless $@;
+	warn $@;
+	$exitcode = 1;
+}
+
+if ( $opt{loop} ) {
+	sleep( $opt{loop} * 60 );
+	goto AGAIN;
+}
+exit $exitcode;

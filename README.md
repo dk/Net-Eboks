@@ -108,12 +108,49 @@ browser started with `--disable-web-security`; that is no longer necessary. If
 the MitID window does not appear, try again in a fresh private window and check
 that nothing else is using port 9999.
 
-**Security note**: *No data is stored on the computer in the process, the only record is stored
-on the eBoks server itself*.
+**Security note**: *For e-Boks, no data is stored on the computer in the process; the only
+record is stored on the eBoks server itself*. For Digital Post (below), the
+login is stored in `~/.eboks/digitalpost/`, readable only by you. Whoever
+has those files can read your Digital Post, so treat them like a password; delete
+a file to revoke the access.
 
-The authentication step should be done only once per user, not per
-installation.  after the registration you can access eBoks from any server that
+The e-Boks registration needs to be done only once per user, not per
+installation. after the registration you can access eBoks from any server that
 has this module installed.
+
+Digital Post (post from public authorities)
+-------------------------------------------
+
+Letters from public authorities, such as your kommune or Skat, are not in the
+e-Boks mail API that this module uses. The e-Boks app and website fetch them
+separately from the state's Digital Post API (gateway.digitalpost.dk), as do
+mit.dk and borger.dk, so Net::Eboks never sees them.
+
+The MitID login above also yields a Digital Post login, which
+`eboks-auth-mitid` saves as `~/.eboks/digitalpost/CPR.json`, one file per
+user that logs in. Set `EBOKS_DIGITALPOST` to use another directory. When a
+user logs in to `eboks2pop` and has a login file, `eboks2pop` adds the Digital
+Post letters of that user, and those of organisations the user represents, to
+the mailbox it serves, with UIDLs starting with `dp-`. Use `--digitalpost=no`
+to leave them out. `eboks-dump` adds the same letters to the mailbox file it
+writes, and takes the same option. If
+`eboks2pop` runs as another user, such as `nobody`, that user must be able to
+read and write the login files.
+
+Reading letters this way does not mark them as read.
+
+### Login renewal
+
+The login renews itself each time it is used, without MitID. How long an
+unused login survives is not known, so do not rely on your mail client to
+poll often enough. Run `eboks-renew-digitalpost` from cron instead (see
+`example/cron`), or as a standalone program with `eboks-renew-digitalpost -l 60`
+(windows). It renews the logins of all users and picks up new ones automatically.
+
+If a login cannot be renewed, `eboks-renew-digitalpost` prints the error and
+exits with 1, so cron mails it to you. It remembers the error and reports it
+only once. `eboks2pop` logs the error with `--debug` and keeps serving e-Boks
+mail. Run `eboks-auth-mitid` again to make a new login; the renewer picks it up.
 
 Operations
 ==========

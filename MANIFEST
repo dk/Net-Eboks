@@ -4,9 +4,11 @@ LICENSE
 Changes
 Makefile.PL
 Eboks.pm
+Eboks/DigitalPost.pm
 bin/eboks2pop
 bin/eboks-dump
 bin/eboks-auth-mitid
+bin/eboks-renew-digitalpost
 bin/eboks-install-win32
 t/01.t
 example/fetchmailrc
@@ -15,3 +17,4 @@ example/procmailrc.forward.srs
 example/procmailrc.local
 example/eboks2pop.debian
 example/eboks2pop.freebsd
+example/cron

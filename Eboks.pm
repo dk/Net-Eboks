@@ -396,57 +396,47 @@ sub safe_encode
 	return (utf8::is_utf8($text) || $text =~ /[\x80-\xff]/) ? encode($enc, $text) : $text;
 }
 
-sub assemble_mail
+# Parses an ISO 8601 timestamp as sent by e-Boks and Digital Post
+sub parse_date
 {
-	my ( $self, %opt ) = @_;
+	return DateTime->new(
+		year   => $1,
+		month  => $2,
+		day    => $3,
+		hour   => $4,
+		minute => $5,
+		second => $6,
+	) if ( $_[0] // '' ) =~ /^(\d{4})-(\d{2})-(\d{2})T(\d\d):(\d\d):(\d\d)/;
+	return DateTime->now;
+}
 
-	my $msg = $opt{message};
-	my $sender = $self->first_value($msg->{Sender});
-	$sender = $sender->{content} if ref($sender) eq 'HASH';
-	$sender //= 'unknown';
-
-	my $received = $msg->{receivedDateTime} // '';
-	my $date;
-	if ( $received =~ /^(\d{4})-(\d{2})-(\d{2})T(\d\d):(\d\d):(\d\d)/) {
-		$date = DateTime->new(
-			year   => $1,
-			month  => $2,
-			day    => $3,
-			hour   => $4,
-			minute => $5,
-			second => $6,
-		);
-	} else {
-		$date = DateTime->now;
-	}
-	$received = $date->strftime('%a, %d %b %Y %H:%M:%S %z');
+# Builds a mail in the mbox format. Shared with Net::Eboks::DigitalPost.
+#   from, to, subject, data - already encoded header and body values
+#   date    - DateTime object
+#   headers - extra headers, as a list of pairs
+#   files   - list of [ mime type, file name, content ]
+sub build_mail
+{
+	my %opt  = @_;
+	my $date = $opt{date};
 
 	my $mail = MIME::Entity->build(
-		From          => $opt{from}    // ( safe_encode('MIME-Q', $sender) . " <$self->{from}>" ) ,
-		To            => $opt{to}      // ( safe_encode('MIME-Q', $self->{uname}) . ' <' . ( $ENV{USER} // 'you' ) . '@localhost>' ),
-		Subject       => $opt{subject} // safe_encode('MIME-Header', $msg->{name}),
-		Data          => $opt{data}    // encode('utf-8', "Mail from $sender"),
-		Date          => $opt{date}    // $received,
+		From          => $opt{from},
+		To            => $opt{to},
+		Subject       => $opt{subject},
+		Data          => $opt{data},
+		Date          => $opt{date_header} // $date->strftime('%a, %d %b %Y %H:%M:%S %z'),
 		Charset       => 'utf-8',
 		Encoding      => 'quoted-printable',
 		'X-Net-Eboks' => "v/$VERSION",
-		'X-Net-Eboks-ShareId' => $opt{share_id} // '0',
+		@{ $opt{headers} // [] },
 	);
 
-	my @attachments;
-	push @attachments, [ $msg, $opt{body} ] if exists $opt{body};
-
-        my $attachments = $self->attachments($msg);
-	for my $att_id ( sort keys %$attachments ) {
-		push @attachments, [ $attachments->{$att_id}, $opt{attachments}->{$att_id} ];
-	}
-
-	for ( @attachments ) {
-		my ( $msg, $body ) = @$_;
-		my $fn = $self->filename($msg);
+	for ( @{ $opt{files} // [] } ) {
+		my ( $type, $fn, $body ) = @$_;
 		Encode::_utf8_off($body);
 		my $entity = $mail->attach(
-			Type     => $self->mime_type($msg),
+			Type     => $type,
 			Encoding => 'base64',
 			Data     => $body,
 			Filename => $fn,
@@ -467,6 +457,35 @@ sub assemble_mail
 		$date->strftime('%a %b %d %H:%M:%S %Y') . "\n" .
 		$mail->stringify
 		;
+}
+
+sub assemble_mail
+{
+	my ( $self, %opt ) = @_;
+
+	my $msg = $opt{message};
+	my $sender = $self->first_value($msg->{Sender});
+	$sender = $sender->{content} if ref($sender) eq 'HASH';
+	$sender //= 'unknown';
+
+	my @attachments;
+	push @attachments, [ $msg, $opt{body} ] if exists $opt{body};
+
+        my $attachments = $self->attachments($msg);
+	for my $att_id ( sort keys %$attachments ) {
+		push @attachments, [ $attachments->{$att_id}, $opt{attachments}->{$att_id} ];
+	}
+
+	return build_mail(
+		from        => $opt{from}    // ( safe_encode('MIME-Q', $sender) . " <$self->{from}>" ) ,
+		to          => $opt{to}      // ( safe_encode('MIME-Q', $self->{uname}) . ' <' . ( $ENV{USER} // 'you' ) . '@localhost>' ),
+		subject     => $opt{subject} // safe_encode('MIME-Header', $msg->{name}),
+		data        => $opt{data}    // encode('utf-8', "Mail from $sender"),
+		date        => parse_date($msg->{receivedDateTime}),
+		date_header => $opt{date},
+		headers     => [ 'X-Net-Eboks-ShareId' => $opt{share_id} // '0' ],
+		files       => [ map { [ $self->mime_type($_->[0]), $self->filename($_->[0]), $_->[1] ] } @attachments ],
+	);
 }
 
 sub fetch_request

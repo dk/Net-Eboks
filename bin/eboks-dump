@@ -2,6 +2,7 @@
 use strict;
 use warnings;
 use Net::Eboks;
+use Net::Eboks::DigitalPost;
 use Getopt::Long;
 
 my %opt = (
@@ -12,6 +13,7 @@ my %opt = (
 	'list-messages' => 0,
 	output     => 'eboks.mbox',
 	n          => undef,
+	digitalpost => 'yes',
 	help       => 0,
 );
 
@@ -30,6 +32,11 @@ $0
    --list-messages - Display list of available messages
    --output        - output mail box ( $opt{output} )
    -n NUMBER       - dump only message NUMBER
+   --digitalpost=yes|no - also dump letters from public authorities (kommune,
+                     Skat) when there is a Digital Post login for the CPR,
+                     saved by eboks-auth-mitid. $opt{digitalpost} by default.
+                     The logins are read from \$EBOKS_DIGITALPOST, or
+                     ~/.eboks/digitalpost if it is not set.
    --help 
 
 USAGE
@@ -46,9 +53,12 @@ GetOptions(\%opt,
 	"list-messages|m",
 	"output|o=s",
 	"n=i",
+	"digitalpost=s",
 ) or usage;
 
 $opt{help} and usage();
+$opt{digitalpost} = lc $opt{digitalpost};
+usage() unless $opt{digitalpost} =~ /^(yes|no)$/;
 
 sub fetch
 {
@@ -124,6 +134,32 @@ for my $msgid ( @msgids ) {
 	die "error: $error\n" if defined $error;
 	print F $e->assemble_mail(%$msg);
 }
+
+my $dp = Net::Eboks::DigitalPost->new( user => $opt{cpr} );
+if ( $opt{digitalpost} eq 'yes' && $dp->has_login ) {
+	print "Renewing the Digital Post login...\n";
+	my ( $ok, $dperror ) = $dp->renew->wait;
+	die "error: $dperror\n" unless $ok;
+
+	print "Getting list of Digital Post letters...\n";
+	my ( $dplist, $dperror2 ) = $dp->list_all_messages->wait;
+	die "error: $dperror2\n" unless $dplist;
+	print "Got ", scalar(@$dplist), " Digital Post letters ... \n";
+
+	for my $m ( @$dplist ) {
+		$n++;
+		next if defined $opt{n} && $opt{n} != $n;
+		my $sender = $m->{sender}->{label} // 'unknown';
+		print "Fetching #$n: Digital Post from $sender, ", ( $m->{label} // '' ), " from ", ( $m->{receivedDateTime} // '?' ), "...\n";
+		next if $opt{'list-messages'};
+		my ( $letter, $lerror ) = $dp->fetch_message_and_attachments( $m )-> wait;
+		die "error: $lerror\n" unless $letter;
+		print F $dp->assemble_mail(%$letter);
+	}
+} elsif ( $opt{digitalpost} eq 'yes' ) {
+	print "No Digital Post login in $dp->{file}; run eboks-auth-mitid to add Digital Post\n";
+}
+
 unless ( $opt{'list-messages'} ) {
 	close F;
 	print "Saved in $opt{output} as a mailbox. Open in your mail agent an enjoy!\n";

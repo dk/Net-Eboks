@@ -9,7 +9,7 @@ WriteMakefile(
 	ABSTRACT_FROM  => 'Eboks.pm',
 	VERSION_FROM   => 'Eboks.pm',
         EXE_FILES      => [
-		map { "bin/eboks$_" } qw(2pop -dump -auth-mitid),
+		map { "bin/eboks$_" } qw(2pop -dump -auth-mitid -renew-digitalpost),
 		(($^O =~ /win32/i) ? '-install-win32' : ())
 	],
         LICENSE        => 'freebsd',
@@ -24,6 +24,7 @@ WriteMakefile(
 		'Digest::SHA'  => 0,
 		'IO::Socket::SSL' => 0,
 		'Crypt::OpenSSL::RSA' => 0,
+		'JSON::PP'     => 0,
 	},
 	MIN_PERL_VERSION  => 5.010,
 	META_MERGE     => {

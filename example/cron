@@ -1,0 +1,3 @@
+# Keeps the Digital Post logins alive, see "Digital Post" in the README.
+# Silent on success; a failed renewal is printed, so cron mails it to you.
+17 * * * * eboks-renew-digitalpost
