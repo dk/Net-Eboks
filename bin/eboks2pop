@@ -317,6 +317,7 @@ sub pop3_pass
 		return remotefail($error) unless defined $uname;
 		$session->{authorized} = 1;
 		debug("[$session->{hostname}] authorized");
+		$session->{dp}->{uname} = $uname if $session->{dp};
 		return ok("Welcome $uname");
 	}};
 }

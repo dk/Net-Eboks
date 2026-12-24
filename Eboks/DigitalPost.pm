@@ -302,7 +302,7 @@ sub assemble_mail
 
 	return Net::Eboks::build_mail(
 		from    => $opt{from} // ( Net::Eboks::safe_encode('MIME-Q', $sender) . " <$self->{from}>" ),
-		to      => $opt{to}   // ( ( $ENV{USER} // 'you' ) . '@localhost' ),
+		to      => $opt{to}   // ( Net::Eboks::safe_encode('MIME-Q', ($self->{uname} // $self->{user})) . ' <' . ( $ENV{USER} // 'you' ) . '@localhost>' ),
 		subject => Net::Eboks::safe_encode('MIME-Header', $msg->{label} // 'Digital Post'),
 		data    => encode('utf-8', $text),
 		date    => Net::Eboks::parse_date( $msg->{receivedDateTime} ),
