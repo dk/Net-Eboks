@@ -1,3 +1,7 @@
 # Keeps the Digital Post logins alive, see "Digital Post" in the README.
 # Silent on success; a failed renewal is printed, so cron mails it to you.
-17 * * * * eboks-renew-digitalpost
+#
+# Add this with `crontab -e` as the same user that runs eboks2pop and owns
+# ~/.eboks/digitalpost, not as root or nobody.
+# Remember the full path! $PATH in cron jobs is minimal.
+17 * * * * /usr/local/bin/eboks-renew-digitalpost

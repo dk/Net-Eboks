@@ -1,6 +1,8 @@
 # install me with this:
 #
-# sudo cp examples/eboks2pop.service /usr/lib/systemd/system
+# change USER below to the user that ran eboks-auth-mitid, i.e. the owner
+# of ~/.eboks/digitalpost, and that runs eboks-renew-digitalpost from cron
+# sudo cp example/eboks2pop.service /usr/lib/systemd/system
 # systemctl enable eboks2pop
 # systemctl start eboks2pop
 # systemctl status eboks2pop
@@ -11,7 +13,8 @@ After=network.target
 [Service]
 Type=simple
 ExecStart=/usr/local/bin/eboks2pop -p 8110 -a 127.0.0.1
-User=nobody
+# systemd sets $HOME of this user, where the Digital Post logins are read from
+User=USER
 Restart=always
 
 [Install]

@@ -133,9 +133,15 @@ user logs in to `eboks2pop` and has a login file, `eboks2pop` adds the Digital
 Post letters of that user, and those of organisations the user represents, to
 the mailbox it serves, with UIDLs starting with `dp-`. Use `--digitalpost=no`
 to leave them out. `eboks-dump` adds the same letters to the mailbox file it
-writes, and takes the same option. If
-`eboks2pop` runs as another user, such as `nobody`, that user must be able to
-read and write the login files.
+writes, and takes the same option.
+
+Run `eboks-auth-mitid`, `eboks2pop` and `eboks-renew-digitalpost` as the same
+user, the one that owns `~/.eboks/digitalpost`. Do not run `eboks2pop` as
+`nobody` or root: it would look for the logins in another home directory, and
+it needs to write the renewed logins back. For several people on one
+server, run `eboks-auth-mitid` for each of them as that one user; their logins
+are stored side by side, one file per CPR, and a single `eboks2pop` and a
+single cron job serve them all.
 
 Reading letters this way does not mark them as read.
 
@@ -143,8 +149,8 @@ Reading letters this way does not mark them as read.
 
 The login renews itself each time it is used, without MitID. How long an
 unused login survives is not known, so do not rely on your mail client to
-poll often enough. Run `eboks-renew-digitalpost` from cron instead (see
-`example/cron`), or as a standalone program with `eboks-renew-digitalpost -l 60`
+poll often enough. Run `eboks-renew-digitalpost` from the crontab of the user
+that runs `eboks2pop` instead (see `example/cron`), or as a standalone program with `eboks-renew-digitalpost -l 60`
 (windows). It renews the logins of all users and picks up new ones automatically.
 
 If a login cannot be renewed, `eboks-renew-digitalpost` prints the error and
@@ -182,11 +188,16 @@ Use on mail server
 This is the setup I use on my own remote server, where I connect to using
 email clients to read my mail.
 
-1) Create a startup script, f.ex. for FreeBSD see `example/eboks2pop.freebsd`,
-and for systemd-based unices see `examples/eboks2pop.service`
+1) Choose the user to run `eboks2pop` as. If you use Digital Post, this must
+be the user that ran `eboks-auth-mitid` and owns `~/.eboks/digitalpost` (see
+above). Create a startup script that runs `eboks2pop` as that user, f.ex. for
+FreeBSD see `example/eboks2pop.freebsd`, for Debian-style init
+`example/eboks2pop.debian`, and for systemd-based unices see
+`example/eboks2pop.service`. Set the user in the script where it says `USER`.
+As that user, add `eboks-renew-digitalpost` to the crontab (see `example/cron`).
 
 2) Install *procmail* and *fetchmail*. Look into `example/procmailrc.local` and
-and `examples/fetchmail` (the latter needs to have permissions 0600). 
+and `example/fetchmailrc` (the latter needs to have permissions 0600). 
 
 3) Add a cron job f.ex.
 
@@ -200,14 +211,14 @@ Automated forwarding
 
 You might want just to forward your eBoks messages to your mail address.  The
 setup is basically same as in previous section, but see
-`examples/procmailrc.forward.simple` instead.
+`example/procmailrc.forward.simple` instead.
 
 The problem you might encounter is that the module generates mails as
 originated from `noreply@e-boks.dk` and f.ex. Gmail won't accept that due to
 [SPF](https://en.wikipedia.org/wiki/Sender_Policy_Framework). You can change
 that *From:* address to another by setting the environment variable `MAILFROM`.
 Alternatively, see if rewriting the sender as in
-`examples/procmail.forward.srs` helps.
+`example/procmailrc.forward.srs` helps.
 
 Read the associated eBoks shares
 --------------------------------

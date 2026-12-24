@@ -4,11 +4,16 @@
 # KEYWORD: shutdown
 # Add the following lines to /etc/rc.conf to enable eboks2pop:
 # eboks2pop_enable="YES"
+# eboks2pop_runas="USER"
+# where USER ran eboks-auth-mitid and runs eboks-renew-digitalpost, i.e. owns
+# ~/.eboks/digitalpost
 
 . /etc/rc.subr
 name="eboks2pop"
 rcvar="eboks2pop_enable"
 load_rc_config $name
+: ${eboks2pop_runas:?"set eboks2pop_runas in /etc/rc.conf"}
+eboks2pop_home=$(eval echo ~${eboks2pop_runas})
 command="/usr/sbin/daemon"
-command_args="-u nobody -p /var/run/eboks2pop.pid /usr/local/bin/perl /usr/local/bin/eboks2pop -p 8110 -a 127.0.0.1"
+command_args="-u ${eboks2pop_runas} -p /var/run/eboks2pop.pid /usr/bin/env HOME=${eboks2pop_home} /usr/local/bin/perl /usr/local/bin/eboks2pop -p 8110 -a 127.0.0.1"
 run_rc_command "$1"

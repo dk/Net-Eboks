@@ -18,3 +18,4 @@ example/procmailrc.local
 example/eboks2pop.debian
 example/eboks2pop.freebsd
 example/cron
+example/eboks2pop.service

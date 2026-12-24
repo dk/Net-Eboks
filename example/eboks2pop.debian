@@ -18,6 +18,9 @@ DAEMON_SBIN=/usr/local/bin/eboks2pop
 NAME=eboks2pop
 DESC="E-Boks POP3 proxy"
 PIDFILE=/run/eboks2pop.pid
+# The user that ran eboks-auth-mitid and runs eboks-renew-digitalpost, i.e.
+# the owner of ~/.eboks/digitalpost
+RUN_AS=USER # <-- !!! CHANGE THIS!!!
 
 [ -x "$DAEMON_SBIN" ] || exit 0
 
@@ -25,10 +28,14 @@ DAEMON_OPTS="-p 8110 -a 127.0.0.1"
 
 . /lib/lsb/init-functions
 
+# The Digital Post logins are read from $HOME/.eboks/digitalpost
+HOME=$(getent passwd "$RUN_AS" | cut -d: -f6)
+export HOME
+
 case "$1" in
   start)
         log_daemon_msg "Starting $DESC" "$NAME"
-        start-stop-daemon -c nobody:nogroup --start --oknodo --quiet --exec "$DAEMON_SBIN" \
+        start-stop-daemon -c "$RUN_AS" --start --background --make-pidfile --oknodo --quiet --exec "$DAEMON_SBIN" \
                 --pidfile "$PIDFILE" -- $DAEMON_OPTS >/dev/null
         log_end_msg "$?"
         ;;
