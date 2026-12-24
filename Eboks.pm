@@ -165,6 +165,8 @@ XC53Clpk+n6+ltUJnUAFtl8g4jcUG9Bs+334WiX0n7Hx7yQlsvzBtA==
 -----END RSA PRIVATE KEY-----
 PVT
 	local $self->{challenge} = join(':', q(EBOKS), @{$self}{qw(deviceid type cpr country password datetime)});
+	$pk->use_pkcs1_padding;
+	$pk->use_sha1_hash;
 	$self->{challenge} = encode_base64($pk->sign($self->{challenge}));
 
 	my $authstr = 'logon ' . join(',', map { "$_=\"$self->{$_}\"" } qw(deviceid datetime challenge));

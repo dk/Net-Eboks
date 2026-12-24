@@ -23,7 +23,7 @@ WriteMakefile(
 		'Getopt::Long' => 0,
 		'Digest::SHA'  => 0,
 		'IO::Socket::SSL' => 0,
-		'Crypt::OpenSSL::RSA' => 0,
+		'Crypt::OpenSSL::RSA' => 0.42,
 		'JSON::PP'     => 0,
 	},
 	MIN_PERL_VERSION  => 5.010,
